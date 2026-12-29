@@ -10,10 +10,11 @@ import {
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { Image } from "expo-image";
-import { Link } from "expo-router";
+import { Link, Stack } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { addFile, get, set } from "../lib/store";
-import { Btn, colors, s } from "../lib/ui";
+import { Bar, Btn, colors, s, Waves } from "../lib/ui";
 
 const QUALITY = {
   "360p": ["-f", "bv*+ba/b", "-S", "res:360", "--merge-output-format", "mp4"],
@@ -36,17 +37,18 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(true);
+  const insets = useSafeAreaInsets();
 
   const patch = (id, change) =>
     setJobs((all) => all.map((j) => (j.id === id ? { ...j, ...change } : j)));
 
   async function update(channel) {
     setBusy(true);
-    setMessage("Checking for a yt-dlp update…");
+    setMessage("Checking for server update…");
     try {
       await Ytdlp.update(channel);
       set("lastUpdate", Date.now());
-      setMessage("yt-dlp is up to date");
+      setMessage("VidWharf is up to date");
     } catch (e) {
       console.log(e);
       setMessage(`Update failed: ${e.message}`);
@@ -157,117 +159,150 @@ export default function Home() {
 
   const bytes = info?.filesize_approx || info?.filesize;
   const toggle = (label, value, onChange) => (
-    <View style={s.row} key={label}>
+    <View style={s.between} key={label}>
+      <Text style={s.text}>{label}</Text>
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ true: colors.cyan }}
+        thumbColor={colors.white}
+        trackColor={{ true: colors.purple, false: colors.line }}
       />
-      <Text style={s.text}>{label}</Text>
     </View>
   );
 
   return (
-    <ScrollView
-      style={s.screen}
-      contentContainerStyle={s.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Image
-        source={require("../assets/logo.png")}
-        style={{ height: 120 }}
-        contentFit="contain"
-      />
-      <Text style={[s.text, { textAlign: "center", fontStyle: "italic" }]}>
-        Beyond the stream
-      </Text>
-      <TextInput
-        style={s.input}
-        value={url}
-        onChangeText={(t) => {
-          setUrl(t);
-          setInfo(null);
-        }}
-        placeholder="Paste a video link"
-        placeholderTextColor="#A5A0D0"
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
-      <View style={s.row}>
-        <Btn
-          title="Paste"
-          active={false}
-          onPress={async () =>
-            setUrl(findLink(await Clipboard.getStringAsync()) || "")
-          }
-        />
-        <Btn
-          title="Preview"
-          active={false}
-          disabled={!url || busy}
-          onPress={preview}
-        />
-        <Btn title="Download" disabled={!url || busy} onPress={download} />
-      </View>
-      {info && (
-        <View style={s.card}>
+    <View style={s.screen}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <Waves />
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          s.content,
+          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 90 },
+        ]}
+      >
+        <View style={{ alignItems: "center" }}>
           <Image
-            source={info.thumbnail}
-            style={{ height: 180, borderRadius: 8 }}
+            source={require("../assets/logo.png")}
+            style={{ width: 150, height: 110 }}
+            contentFit="contain"
           />
-          <Text style={s.text}>{info.title}</Text>
-          {!!bytes && (
-            <Text style={s.text}>
-              About {(bytes / 1048576).toFixed(0)} MB at best quality
-            </Text>
-          )}
+          <Text style={s.title}>VidWharf</Text>
+          <Text style={s.tagline}>Beyond the stream</Text>
         </View>
-      )}
-      <View style={s.row}>
-        {Object.keys(QUALITY).map((q) => (
+
+        <View style={s.card}>
+          <TextInput
+            style={s.input}
+            value={url}
+            onChangeText={(t) => {
+              setUrl(t);
+              setInfo(null);
+            }}
+            placeholder="Paste a video link"
+            placeholderTextColor={colors.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <View style={s.row}>
+            <Btn
+              grow
+              title="Paste"
+              active={false}
+              onPress={async () => {
+                setUrl(findLink(await Clipboard.getStringAsync()) || "");
+                setInfo(null);
+              }}
+            />
+            <Btn
+              grow
+              title="Preview"
+              active={false}
+              disabled={!url || busy}
+              onPress={preview}
+            />
+          </View>
+          <View style={s.row}>
+            {Object.keys(QUALITY).map((q) => (
+              <Btn
+                grow
+                key={q}
+                title={q}
+                active={q === quality}
+                onPress={() => setQuality(q)}
+              />
+            ))}
+          </View>
           <Btn
-            key={q}
-            title={q}
-            active={q === quality}
-            onPress={() => setQuality(q)}
+            big
+            title="Download"
+            disabled={!url || busy}
+            onPress={download}
           />
-        ))}
-      </View>
-      {toggle("English subtitles", subs, setSubs)}
-      {toggle("Whole playlist", playlist, setPlaylist)}
-      {toggle("Wi-Fi only", wifiOnly, (v) => {
-        setWifiOnly(v);
-        set("wifiOnly", v);
-      })}
-      {!!message && <Text style={s.text}>{message}</Text>}
-      {jobs.map((j) => (
-        <View style={s.card} key={j.id}>
-          <Text style={s.text} numberOfLines={1}>
-            {j.name}
-          </Text>
-          <Text style={{ color: colors.cyan }}>
-            {j.stage}
-            {j.running ? ` ${j.percent.toFixed(0)}%` : ""}
-          </Text>
-          {j.running && (
-            <Btn title="Cancel" onPress={() => Ytdlp.cancel(j.id)} />
-          )}
         </View>
-      ))}
-      <Link href="/history" style={{ color: colors.cyan }}>
-        View saved downloads
-      </Link>
-      {toggle("Nightly yt-dlp builds", nightly, (v) => {
-        setNightly(v);
-        set("nightly", v);
-      })}
-      <Btn
-        title="Update yt-dlp now"
-        active={false}
-        disabled={busy || jobs.some((j) => j.running)}
-        onPress={() => update(nightly)}
-      />
-      <Text style={s.text}>yt-dlp {version}</Text>
-    </ScrollView>
+
+        {!!message && <Text style={s.note}>{message}</Text>}
+
+        {info && (
+          <View style={s.card}>
+            <Image
+              source={info.thumbnail}
+              style={{ height: 180, borderRadius: 12 }}
+            />
+            <Text style={s.heading}>{info.title}</Text>
+            {!!bytes && (
+              <Text style={s.note}>
+                About {(bytes / 1048576).toFixed(0)} MB at best quality
+              </Text>
+            )}
+          </View>
+        )}
+
+        {jobs.map((j) => (
+          <View style={s.card} key={j.id}>
+            <Text style={s.heading} numberOfLines={1}>
+              {j.name}
+            </Text>
+            <Text style={{ color: colors.cyan }}>
+              {j.stage}
+              {j.running ? ` ${j.percent.toFixed(0)}%` : ""}
+            </Text>
+            {j.running && <Bar percent={j.percent} />}
+            {j.running && (
+              <Btn
+                title="Cancel"
+                active={false}
+                onPress={() => Ytdlp.cancel(j.id)}
+              />
+            )}
+          </View>
+        ))}
+
+        <Link href="/history" style={s.link}>
+          View saved downloads
+        </Link>
+
+        <View style={s.card}>
+          <Text style={s.heading}>Options</Text>
+          {toggle("English subtitles", subs, setSubs)}
+          {toggle("Whole playlist", playlist, setPlaylist)}
+          {toggle("Wi-Fi only", wifiOnly, (v) => {
+            setWifiOnly(v);
+            set("wifiOnly", v);
+          })}
+          {toggle("Nightly builds", nightly, (v) => {
+            setNightly(v);
+            set("nightly", v);
+          })}
+          <Btn
+            title="Update VidWharf now"
+            active={false}
+            disabled={busy || jobs.some((j) => j.running)}
+            onPress={() => update(nightly)}
+          />
+          <Text style={s.note}> Engine Version: {version}</Text>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
