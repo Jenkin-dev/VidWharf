@@ -1,5 +1,6 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { friendlyError } from "../lib/errors";
+import { useFocusEffect } from "expo-router";
 import {
   PermissionsAndroid,
   ScrollView,
@@ -29,10 +30,19 @@ const findLink = (text) => text?.match(/https:\/\/\S+/)?.[0];
 export default function Home() {
   const [url, setUrl] = useState("");
   const [info, setInfo] = useState(null);
-  const [quality, setQuality] = useState("720p");
-  const [subs, setSubs] = useState(false);
+
   const [playlist, setPlaylist] = useState(false);
+  const [quality, setQuality] = useState(get("quality") || "720p");
+  const [subs, setSubs] = useState(get("subs") === "true");
   const [wifiOnly, setWifiOnly] = useState(get("wifiOnly") === "true");
+
+  useFocusEffect(
+    useCallback(() => {
+      setQuality(get("quality") || "720p");
+      setSubs(get("subs") === "true");
+      setWifiOnly(get("wifiOnly") === "true");
+    }, []),
+  );
   const [nightly, setNightly] = useState(get("nightly") === "true");
   const [jobs, setJobs] = useState([]);
   const [message, setMessage] = useState("");
@@ -266,7 +276,13 @@ export default function Home() {
             )}
           </View>
         )}
-
+        {jobs.some((j) => !j.running) && (
+          <Btn
+            title="Clear recents"
+            active={false}
+            onPress={() => setJobs((all) => all.filter((j) => j.running))}
+          />
+        )}
         {jobs.map((j) => (
           <View style={s.card} key={j.id}>
             <Text style={s.heading} numberOfLines={1}>
@@ -294,26 +310,12 @@ export default function Home() {
         <Link href="/history" style={s.link}>
           View saved downloads
         </Link>
+        <Link href="/settings" style={s.link}>
+          Settings
+        </Link>
 
         <View style={s.card}>
-          <Text style={s.heading}>Options</Text>
-          {toggle("English subtitles", subs, setSubs)}
           {toggle("Whole playlist", playlist, setPlaylist)}
-          {toggle("Wi-Fi only", wifiOnly, (v) => {
-            setWifiOnly(v);
-            set("wifiOnly", v);
-          })}
-          {toggle("Nightly builds", nightly, (v) => {
-            setNightly(v);
-            set("nightly", v);
-          })}
-          <Btn
-            title="Update VidWharf now"
-            active={false}
-            disabled={busy || jobs.some((j) => j.running)}
-            onPress={() => update(nightly)}
-          />
-          <Text style={s.note}> Engine Version: {version}</Text>
         </View>
       </ScrollView>
     </View>
