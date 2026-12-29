@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
+import { friendlyError } from "../lib/errors";
 import {
   PermissionsAndroid,
   ScrollView,
@@ -37,6 +38,7 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(true);
+  const cancelled = useRef(new Set());
   const insets = useSafeAreaInsets();
 
   const patch = (id, change) =>
@@ -51,7 +53,11 @@ export default function Home() {
       setMessage("VidWharf is up to date");
     } catch (e) {
       console.log(e);
-      setMessage(`Update failed: ${e.message}`);
+      // update failed
+      setMessage(friendlyError(e, "Update failed. Please try again."));
+
+      // preview
+      setMessage(friendlyError(e, "Couldn't get the video details."));
     }
     try {
       setVersion(await Ytdlp.version());
@@ -112,11 +118,12 @@ export default function Home() {
       setInfo(JSON.parse(await Ytdlp.getInfo(url.trim())));
       setMessage("");
     } catch (e) {
-      setMessage(e.message);
+      setMessage(friendlyError(e, "Couldn't get the video details."));
     }
   }
 
-  async function download() {
+  async function start(job) {
+    const { id, link, args } = job;
     if (
       wifiOnly &&
       (await Network.getNetworkStateAsync()).type !==
@@ -124,26 +131,11 @@ export default function Home() {
     ) {
       return setMessage("Connect to Wi-Fi, or turn off Wi-Fi only");
     }
-    const id = String(Date.now());
-    const link = url.trim();
-    const args = [
-      ...QUALITY[quality],
-      playlist ? "--yes-playlist" : "--no-playlist",
-    ];
-    if (subs && quality !== "MP3")
-      args.push("--write-subs", "--sub-langs", "en.*", "--embed-subs");
+    cancelled.current.delete(id);
     setJobs((all) => [
-      {
-        id,
-        name: info?.title || link,
-        stage: "Preparing",
-        percent: 0,
-        running: true,
-      },
-      ...all,
+      { ...job, stage: "Preparing", percent: 0, running: true, failed: false },
+      ...all.filter((j) => j.id !== id),
     ]);
-    setUrl("");
-    setInfo(null);
     try {
       (await Ytdlp.download(id, link, args)).forEach(addFile);
       patch(id, {
@@ -153,8 +145,25 @@ export default function Home() {
       });
     } catch (e) {
       console.log(e);
-      patch(id, { stage: `Failed or cancelled: ${e.message}`, running: false });
+      const stage = cancelled.current.has(id)
+        ? "Cancelled"
+        : friendlyError(e, "Couldn't download this video.");
+      patch(id, { stage, running: false, failed: true });
     }
+  }
+
+  function download() {
+    const link = url.trim();
+    const args = [
+      ...QUALITY[quality],
+      playlist ? "--yes-playlist" : "--no-playlist",
+    ];
+    if (subs && quality !== "MP3")
+      args.push("--write-subs", "--sub-langs", "en.*", "--embed-subs");
+    setMessage("");
+    start({ id: String(Date.now()), link, args, name: info?.title || link });
+    setUrl("");
+    setInfo(null);
   }
 
   const bytes = info?.filesize_approx || info?.filesize;
@@ -272,9 +281,13 @@ export default function Home() {
               <Btn
                 title="Cancel"
                 active={false}
-                onPress={() => Ytdlp.cancel(j.id)}
+                onPress={() => {
+                  cancelled.current.add(j.id);
+                  Ytdlp.cancel(j.id);
+                }}
               />
             )}
+            {j.failed && <Btn title="Retry" onPress={() => start(j)} />}
           </View>
         ))}
 

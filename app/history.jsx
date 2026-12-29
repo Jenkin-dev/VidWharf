@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FlatList, Text, View } from "react-native";
+import { FlatList, Text, View, Modal } from "react-native";
 import Ytdlp from "../modules/ytdlp";
 import { getFiles, removeFile } from "../lib/store";
 import { Btn, s } from "../lib/ui";
@@ -7,6 +7,8 @@ import { useCallback } from "react";
 import { AppState } from "react-native";
 import { File } from "expo-file-system";
 import { useFocusEffect } from "expo-router";
+import { Image } from "expo-image";
+import { friendlyError } from "../lib/errors";
 
 const existingFiles = () =>
   getFiles().filter((f) => {
@@ -30,13 +32,13 @@ export default function History() {
       return () => sub.remove();
     }, []),
   );
-  const act = (task) => task.catch((e) => setMessage(e.message));
+  const act = (task) => task.catch((e) => setMessage(friendlyError(e)));
 
   async function remove(f) {
     try {
       await Ytdlp.remove(f.uri);
     } catch (e) {
-      return setMessage(e.message);
+      return setMessage(friendlyError(e));
     }
     removeFile(f.id);
     setFiles(existingFiles());
@@ -54,6 +56,13 @@ export default function History() {
       ListEmptyComponent={<Text style={s.text}>Nothing saved yet.</Text>}
       renderItem={({ item }) => (
         <View style={s.card}>
+          {item.mime.startsWith("video/") && (
+            <Image
+              source={{ uri: item.uri }}
+              style={{ height: 160, borderRadius: 12 }}
+              contentFit="cover"
+            />
+          )}
           <Text style={s.text}>{item.name}</Text>
           <View style={s.row}>
             <Btn
