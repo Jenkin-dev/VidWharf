@@ -7,6 +7,7 @@ import {
   Switch,
   Text,
   TextInput,
+  Pressable,
   View,
 } from "react-native";
 import { amount, estimate, mb } from "../lib/size";
@@ -269,29 +270,72 @@ export default function Home() {
         {!!message && <Text style={s.note}>{message}</Text>}
 
         {info && (
-          <View style={s.card}>
+          <View style={[s.card, { gap: 14, padding: 16 }]}>
             <Image
               source={info.thumbnail}
-              style={{ height: 180, borderRadius: 12 }}
+              style={{ height: 190, borderRadius: 12 }}
+              contentFit="cover"
             />
-            <Text style={s.heading}>{info.title}</Text>
-            {!!bytes && (
-              <Text style={s.note}>
-                {Object.keys(QUALITY).map((q) => {
-                  const bytes = estimate(info, q);
-                  return (
-                    <Text key={q} style={q === quality ? s.text : s.note}>
-                      {q}: {bytes ? `about ${mb(bytes)}` : "size unknown"}
+            <Text style={s.heading} numberOfLines={2}>
+              {info.title}
+            </Text>
+
+            <View>
+              {Object.keys(QUALITY).map((q) => {
+                const bytes = estimate(info, q);
+                const selected = q === quality;
+                return (
+                  <Pressable
+                    key={q}
+                    onPress={() => setQuality(q)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      paddingVertical: 12,
+                      borderTopWidth: 1,
+                      borderTopColor: colors.line,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        borderWidth: 2,
+                        borderColor: selected ? colors.cyan : colors.muted,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {selected && (
+                        <View
+                          style={{
+                            width: 10,
+                            height: 10,
+                            borderRadius: 5,
+                            backgroundColor: colors.cyan,
+                          }}
+                        />
+                      )}
+                    </View>
+                    <Text style={[s.text, { flex: 1, fontSize: 15 }]}>{q}</Text>
+                    <Text style={s.note}>
+                      {bytes ? `About ${mb(bytes)}` : "Size unknown"}
                     </Text>
-                  );
-                })}
-                <Btn
-                  title={`Download ${quality}`}
-                  disabled={busy}
-                  onPress={() => download(info.link)}
-                />{" "}
-              </Text>
-            )}
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Btn
+              big
+              title={`Download ${quality}`}
+              disabled={busy}
+              onPress={() => download(info.link)}
+            />
           </View>
         )}
         {jobs.some((j) => !j.running) && (
