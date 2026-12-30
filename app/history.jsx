@@ -15,18 +15,29 @@ import { Stack, useFocusEffect } from "expo-router";
 import Ytdlp from "../modules/ytdlp";
 import { getFiles, removeFile } from "../lib/store";
 import { friendlyError } from "../lib/errors";
+import { mb } from "../lib/size";
 import { Btn, colors, s } from "../lib/ui";
 
 const FILTERS = ["All", "Video", "Audio"];
+const SORTS = ["Newest", "Oldest", "Name", "Size"];
 
+// Saved files that are still on the phone, newest first
 const existingFiles = () =>
-  getFiles().filter((f) => {
+  getFiles().flatMap((f) => {
     try {
-      return new File(f.uri).exists;
+      const file = new File(f.uri);
+      return file.exists ? [{ ...f, size: file.size || 0 }] : [];
     } catch {
-      return false;
+      return [];
     }
   });
+
+const order = {
+  Newest: (a, b) => b.id - a.id,
+  Oldest: (a, b) => a.id - b.id,
+  Name: (a, b) => a.name.localeCompare(b.name),
+  Size: (a, b) => b.size - a.size,
+};
 
 // "My video [abc123].mp4" is shown as "My video"
 const title = (name) => name.replace(/(\s\[[^\]]*\])?\.\w+$/, "");
@@ -35,6 +46,7 @@ export default function History() {
   const [files, setFiles] = useState(existingFiles);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
+  const [sort, setSort] = useState("Newest");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(null);
 
@@ -64,11 +76,14 @@ export default function History() {
     setFiles(existingFiles());
   }
 
-  const shown = files.filter(
-    (f) =>
-      (filter === "All" || f.mime.startsWith(`${filter.toLowerCase()}/`)) &&
-      f.name.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const shown = files
+    .filter(
+      (f) =>
+        (filter === "All" || f.mime.startsWith(`${filter.toLowerCase()}/`)) &&
+        f.name.toLowerCase().includes(query.trim().toLowerCase()),
+    )
+    .sort(order[sort]);
+  const total = shown.reduce((sum, f) => sum + f.size, 0);
 
   return (
     <View style={s.screen}>
@@ -92,6 +107,21 @@ export default function History() {
             />
           ))}
         </View>
+        <View style={s.row}>
+          {SORTS.map((o) => (
+            <Btn
+              grow
+              key={o}
+              title={o}
+              active={o === sort}
+              onPress={() => setSort(o)}
+            />
+          ))}
+        </View>
+        <Text style={s.note}>
+          {shown.length} {shown.length === 1 ? "file" : "files"}
+          {total ? ` · ${mb(total)}` : ""}
+        </Text>
         {!!message && <Text style={s.note}>{message}</Text>}
       </View>
 
@@ -133,6 +163,7 @@ export default function History() {
                 <Text style={s.heading} numberOfLines={2}>
                   {title(item.name)}
                 </Text>
+                {!!item.size && <Text style={s.note}>{mb(item.size)}</Text>}
                 <View style={s.row}>
                   <Btn
                     grow

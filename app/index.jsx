@@ -14,20 +14,19 @@ import {
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { Image } from "expo-image";
-import { Stack, useFocusEffect } from "expo-router";
+import { Link, Stack, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
 import { amount, estimate, mb } from "../lib/size";
 import { addFile, get, set } from "../lib/store";
 import { Bar, Btn, colors, s, Waves } from "../lib/ui";
-import { NavCard } from "../lib/NavCard";
 
 const QUALITY = {
   "360p": ["-f", "bv*+ba/b", "-S", "res:360", "--merge-output-format", "mp4"],
   "720p": ["-f", "bv*+ba/b", "-S", "res:720", "--merge-output-format", "mp4"],
   "1080p": ["-f", "bv*+ba/b", "-S", "res:1080", "--merge-output-format", "mp4"],
-  MP3: ["-x", "--audio-format", "mp3"],
+  MP3: ["-x", "--audio-format", "mp3", "--embed-metadata"],
 };
 const DAY = 24 * 60 * 60 * 1000;
 const LARGE = 200 * 1048576;
@@ -55,6 +54,12 @@ export default function Home() {
   const [jobs, setJobs] = useState([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(true);
+  const [dataSaver, setDataSaver] = useState(get("dataSaver") === "true");
+  const network = Network.useNetworkState();
+  const limited =
+    dataSaver && network.type === Network.NetworkStateType.CELLULAR;
+  const allowed = (q) => !limited || q === "MP3" || parseInt(q, 10) <= 360;
+  const shown = allowed(quality) ? quality : "360p";
   const cancelled = useRef(new Set());
   const running = useRef(new Set());
   const scroll = useRef(null);
@@ -66,6 +71,7 @@ export default function Home() {
       setQuality(get("quality") || "720p");
       setSubs(get("subs") === "true");
       setWifiOnly(get("wifiOnly") === "true");
+      setDataSaver(get("dataSaver") === "true");
     }, []),
   );
 
@@ -204,8 +210,16 @@ export default function Home() {
   }
 
   async function download(link = url.trim()) {
+    const network = await Network.getNetworkStateAsync();
+    const mobile = network.type === Network.NetworkStateType.CELLULAR;
+    const saving =
+      get("dataSaver") === "true" &&
+      mobile &&
+      quality !== "MP3" &&
+      parseInt(quality, 10) > 360;
+    const chosen = saving ? "360p" : quality;
     const args = [
-      ...QUALITY[quality],
+      ...QUALITY[chosen],
       playlist && !clip ? "--yes-playlist" : "--no-playlist",
     ];
     if (subs && quality !== "MP3")
@@ -230,16 +244,14 @@ export default function Home() {
       clip: clip ? `${from.trim()} to ${to.trim()}` : "",
     };
     const go = () => {
-      setMessage("");
+      setMessage(saving ? "Data saver is on: downloading in 360p." : "");
       start(job);
       setUrl("");
     };
 
-    let size = previewed ? estimate(info, quality) : 0;
+    let size = previewed ? estimate(info, chosen) : 0;
     if (clip && previewed && info.duration)
       size *= (seconds(to) - seconds(from)) / info.duration;
-    const network = await Network.getNetworkStateAsync();
-    const mobile = network.type === Network.NetworkStateType.CELLULAR;
     const warning =
       playlist && !clip
         ? "This may download every video in the playlist."
@@ -308,11 +320,17 @@ export default function Home() {
                 grow
                 key={q}
                 title={q}
-                active={q === quality}
+                active={q === shown}
+                disabled={!allowed(q)}
                 onPress={() => setQuality(q)}
               />
             ))}
           </View>
+          {limited && (
+            <Text style={s.note}>
+              Data saver is on: 360p or lower on mobile data.
+            </Text>
+          )}
           <View style={s.between}>
             <Text style={s.text}>Whole playlist</Text>
             <Switch
@@ -421,10 +439,11 @@ export default function Home() {
             <View>
               {Object.keys(QUALITY).map((q) => {
                 const bytes = estimate(info, q);
-                const selected = q === quality;
+                const selected = q === shown;
                 return (
                   <Pressable
                     key={q}
+                    disabled={!allowed(q)}
                     onPress={() => setQuality(q)}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected }}
@@ -435,6 +454,7 @@ export default function Home() {
                       paddingVertical: 12,
                       borderTopWidth: 1,
                       borderTopColor: colors.line,
+                      opacity: allowed(q) ? 1 : 0.4,
                     }}
                   >
                     <View
@@ -469,25 +489,19 @@ export default function Home() {
             </View>
             <Btn
               big
-              title={`Download ${quality}`}
+              title={`Download ${shown}`}
               disabled={busy}
               onPress={() => download(info.link)}
             />
           </View>
         )}
 
-        <NavCard
-          href="/history"
-          icon="download"
-          title="My downloads"
-          subtitle="Open, share and manage files"
-        />
-        <NavCard
-          href="/settings"
-          icon="settings"
-          title="Settings"
-          subtitle="Quality, Wi-Fi and updates"
-        />
+        <Link href="/history" style={s.link}>
+          View saved downloads
+        </Link>
+        <Link href="/settings" style={s.link}>
+          Settings
+        </Link>
       </ScrollView>
     </View>
   );

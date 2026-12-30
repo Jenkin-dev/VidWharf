@@ -77,6 +77,8 @@ export default function Settings() {
         <Text style={s.heading}>Downloads</Text>
         <Toggle label="English subtitles" name="subs" />
         <Toggle label="Wi-Fi only" name="wifiOnly" />
+        <Toggle label="Data saver" name="dataSaver" />
+        <Text style={s.note}>Downloads videos in 360p on mobile data.</Text>
       </View>
       <View style={s.card}>
         <Text style={s.heading}>Updates</Text>
