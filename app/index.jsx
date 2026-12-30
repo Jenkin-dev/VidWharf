@@ -3,6 +3,7 @@ import { friendlyError } from "../lib/errors";
 import { useFocusEffect } from "expo-router";
 import {
   PermissionsAndroid,
+  ActivityIndicator,
   ScrollView,
   Switch,
   Text,
@@ -32,7 +33,7 @@ const findLink = (text) => text?.match(/https:\/\/\S+/)?.[0];
 export default function Home() {
   const [url, setUrl] = useState("");
   const [info, setInfo] = useState(null);
-
+  const [previewing, setPreviewing] = useState(false);
   const [playlist, setPlaylist] = useState(false);
   const [quality, setQuality] = useState(get("quality") || "720p");
   const [subs, setSubs] = useState(get("subs") === "true");
@@ -51,6 +52,7 @@ export default function Home() {
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(true);
   const cancelled = useRef(new Set());
+  const running = useRef(new Set());
   const insets = useSafeAreaInsets();
 
   const patch = (id, change) =>
@@ -127,13 +129,16 @@ export default function Home() {
   }, []);
 
   async function preview() {
-    setMessage("Getting details…");
+    const link = url.trim();
+    setPreviewing(true);
+    setMessage("");
     try {
-      const link = url.trim();
       setInfo({ ...JSON.parse(await Ytdlp.getInfo(link)), link });
-      setMessage("");
     } catch (e) {
+      console.log(e);
       setMessage(friendlyError(e, "Couldn't get the video details."));
+    } finally {
+      setPreviewing(false);
     }
   }
 
@@ -146,6 +151,11 @@ export default function Home() {
     ) {
       return setMessage("Connect to Wi-Fi, or turn off Wi-Fi only");
     }
+
+    const key = `${link} ${args.join(" ")}`;
+    if (running.current.has(key))
+      return setMessage("This video is already downloading.");
+    running.current.add(key);
     cancelled.current.delete(id);
     setJobs((all) => [
       { ...job, stage: "Preparing", percent: 0, running: true, failed: false },
@@ -165,6 +175,8 @@ export default function Home() {
         ? "Cancelled"
         : friendlyError(e, "Couldn't download this video.");
       patch(id, { stage, running: false, failed: true });
+    } finally {
+      running.current.delete(key);
     }
   }
 
@@ -242,9 +254,9 @@ export default function Home() {
             />
             <Btn
               grow
-              title="Preview"
+              title={previewing ? "Loading…" : "Preview"}
               active={false}
-              disabled={!url || busy}
+              disabled={!url || busy || previewing}
               onPress={preview}
             />
           </View>
@@ -268,7 +280,7 @@ export default function Home() {
         </View>
 
         {!!message && <Text style={s.note}>{message}</Text>}
-
+        {previewing && <ActivityIndicator size="large" color={colors.cyan} />}
         {info && (
           <View style={[s.card, { gap: 14, padding: 16 }]}>
             <Image
