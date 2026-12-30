@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { amount, estimate, mb } from "../lib/size";
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { Image } from "expo-image";
@@ -81,7 +82,6 @@ export default function Home() {
       const link = findLink(text);
       if (link) {
         setUrl(link);
-        setInfo(null);
       }
     };
     receive(Ytdlp.getSharedText());
@@ -103,6 +103,9 @@ export default function Home() {
         }
         if (line.startsWith("[Merger]")) stage = "Merging audio and video";
         if (line.startsWith("[ExtractAudio]")) stage = "Converting to MP3";
+
+        const size = amount(line, percent);
+        if (size) patch(id, { size });
         patch(id, {
           ...(stage && { stage }),
           ...(percent >= 0 && { percent }),
@@ -125,7 +128,8 @@ export default function Home() {
   async function preview() {
     setMessage("Getting details…");
     try {
-      setInfo(JSON.parse(await Ytdlp.getInfo(url.trim())));
+      const link = url.trim();
+      setInfo({ ...JSON.parse(await Ytdlp.getInfo(link)), link });
       setMessage("");
     } catch (e) {
       setMessage(friendlyError(e, "Couldn't get the video details."));
@@ -150,6 +154,7 @@ export default function Home() {
       (await Ytdlp.download(id, link, args)).forEach(addFile);
       patch(id, {
         stage: "Saved to Downloads/VidWharf",
+
         running: false,
         percent: 100,
       });
@@ -162,8 +167,7 @@ export default function Home() {
     }
   }
 
-  function download() {
-    const link = url.trim();
+  function download(link = url.trim()) {
     const args = [
       ...QUALITY[quality],
       playlist ? "--yes-playlist" : "--no-playlist",
@@ -171,9 +175,13 @@ export default function Home() {
     if (subs && quality !== "MP3")
       args.push("--write-subs", "--sub-langs", "en.*", "--embed-subs");
     setMessage("");
-    start({ id: String(Date.now()), link, args, name: info?.title || link });
+    start({
+      id: String(Date.now()),
+      link,
+      args,
+      name: info?.link === link ? info.title : link,
+    });
     setUrl("");
-    setInfo(null);
   }
 
   const bytes = info?.filesize_approx || info?.filesize;
@@ -216,7 +224,6 @@ export default function Home() {
             value={url}
             onChangeText={(t) => {
               setUrl(t);
-              setInfo(null);
             }}
             placeholder="Paste a video link"
             placeholderTextColor={colors.muted}
@@ -230,7 +237,6 @@ export default function Home() {
               active={false}
               onPress={async () => {
                 setUrl(findLink(await Clipboard.getStringAsync()) || "");
-                setInfo(null);
               }}
             />
             <Btn
@@ -256,7 +262,7 @@ export default function Home() {
             big
             title="Download"
             disabled={!url || busy}
-            onPress={download}
+            onPress={() => download()}
           />
         </View>
 
@@ -271,7 +277,19 @@ export default function Home() {
             <Text style={s.heading}>{info.title}</Text>
             {!!bytes && (
               <Text style={s.note}>
-                About {(bytes / 1048576).toFixed(0)} MB at best quality
+                {Object.keys(QUALITY).map((q) => {
+                  const bytes = estimate(info, q);
+                  return (
+                    <Text key={q} style={q === quality ? s.text : s.note}>
+                      {q}: {bytes ? `about ${mb(bytes)}` : "size unknown"}
+                    </Text>
+                  );
+                })}
+                <Btn
+                  title={`Download ${quality}`}
+                  disabled={busy}
+                  onPress={() => download(info.link)}
+                />{" "}
               </Text>
             )}
           </View>
@@ -290,6 +308,7 @@ export default function Home() {
             </Text>
             <Text style={{ color: colors.cyan }}>
               {j.stage}
+              {j.running && !!j.size && <Text style={s.note}>{j.size}</Text>}
               {j.running ? ` ${j.percent.toFixed(0)}%` : ""}
             </Text>
             {j.running && <Bar percent={j.percent} />}
