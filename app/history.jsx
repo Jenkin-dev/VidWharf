@@ -1,14 +1,23 @@
-import { useState } from "react";
-import { FlatList, Text, View, Modal } from "react-native";
+import { useCallback, useState } from "react";
+import {
+  AppState,
+  FlatList,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { File } from "expo-file-system";
+import { Image } from "expo-image";
+import { Stack, useFocusEffect } from "expo-router";
 import Ytdlp from "../modules/ytdlp";
 import { getFiles, removeFile } from "../lib/store";
-import { Btn, s } from "../lib/ui";
-import { useCallback } from "react";
-import { AppState } from "react-native";
-import { File } from "expo-file-system";
-import { useFocusEffect } from "expo-router";
-import { Image } from "expo-image";
 import { friendlyError } from "../lib/errors";
+import { Btn, colors, s } from "../lib/ui";
+
+const FILTERS = ["All", "Video", "Audio"];
 
 const existingFiles = () =>
   getFiles().filter((f) => {
@@ -19,8 +28,13 @@ const existingFiles = () =>
     }
   });
 
+// "My video [abc123].mp4" is shown as "My video"
+const title = (name) => name.replace(/(\s\[[^\]]*\])?\.\w+$/, "");
+
 export default function History() {
-  const [files, setFiles] = useState(existingFiles());
+  const [files, setFiles] = useState(existingFiles);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("All");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(null);
 
@@ -33,9 +47,14 @@ export default function History() {
       return () => sub.remove();
     }, []),
   );
-  const act = (task) => task.catch((e) => setMessage(friendlyError(e)));
+
+  const act = (task) => {
+    setMessage("");
+    task.catch((e) => setMessage(friendlyError(e)));
+  };
 
   async function remove(f) {
+    setPending(null);
     try {
       await Ytdlp.remove(f.uri);
     } catch (e) {
@@ -45,64 +64,111 @@ export default function History() {
     setFiles(existingFiles());
   }
 
+  const shown = files.filter(
+    (f) =>
+      (filter === "All" || f.mime.startsWith(`${filter.toLowerCase()}/`)) &&
+      f.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
   return (
-    <>
+    <View style={s.screen}>
+      <Stack.Screen options={{ title: "Downloads" }} />
+      <View style={{ padding: 16, paddingBottom: 0, gap: 10 }}>
+        <TextInput
+          style={s.input}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search downloads"
+          placeholderTextColor={colors.muted}
+        />
+        <View style={s.row}>
+          {FILTERS.map((f) => (
+            <Btn
+              grow
+              key={f}
+              title={f}
+              active={f === filter}
+              onPress={() => setFilter(f)}
+            />
+          ))}
+        </View>
+        {!!message && <Text style={s.note}>{message}</Text>}
+      </View>
+
       <FlatList
-        style={s.screen}
-        contentContainerStyle={s.content}
-        data={files}
+        data={shown}
         keyExtractor={(f) => String(f.id)}
-        ListHeaderComponent={
-          message ? <Text style={s.text}>{message}</Text> : null
-        }
-        ListEmptyComponent={<Text style={s.text}>Nothing saved yet.</Text>}
-        renderItem={({ item }) => (
-          <View style={s.card}>
-            {item.mime.startsWith("video/") && (
-              <Image
-                source={{ uri: item.uri }}
-                style={{ height: 160, borderRadius: 12 }}
-                contentFit="cover"
-              />
-            )}
-            <Text style={s.text}>{item.name}</Text>
-            <View style={s.row}>
-              <Btn
-                title="Open"
-                onPress={() => act(Ytdlp.open(item.uri, item.mime))}
-              />
-              <Btn
-                title="Share"
-                active={false}
-                onPress={() => act(Ytdlp.share(item.uri, item.mime))}
-              />
-              <Btn
-                title="Delete"
-                active={false}
-                onPress={() => setPending(item)}
-              />
-            </View>
+        contentContainerStyle={[s.content, { paddingBottom: 40 }]}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <View style={{ alignItems: "center", paddingTop: 60, gap: 8 }}>
+            <Text style={s.heading}>
+              {files.length ? "No matches" : "Nothing saved yet"}
+            </Text>
+            <Text style={s.note}>
+              {files.length
+                ? "Try another search or filter."
+                : "Your downloads will appear here."}
+            </Text>
           </View>
-        )}
+        }
+        renderItem={({ item }) => {
+          const video = item.mime.startsWith("video/");
+          return (
+            <View style={[s.card, { padding: 0, overflow: "hidden", gap: 0 }]}>
+              <Pressable onPress={() => act(Ytdlp.open(item.uri, item.mime))}>
+                {video ? (
+                  <Image
+                    source={{ uri: item.uri }}
+                    style={styles.thumb}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <View style={[styles.thumb, styles.audio]}>
+                    <Text style={{ color: colors.cyan, fontSize: 40 }}>♪</Text>
+                  </View>
+                )}
+              </Pressable>
+              <View style={{ padding: 14, gap: 12 }}>
+                <Text style={s.heading} numberOfLines={2}>
+                  {title(item.name)}
+                </Text>
+                <View style={s.row}>
+                  <Btn
+                    grow
+                    title="Open"
+                    onPress={() => act(Ytdlp.open(item.uri, item.mime))}
+                  />
+                  <Btn
+                    grow
+                    title="Share"
+                    active={false}
+                    onPress={() => act(Ytdlp.share(item.uri, item.mime))}
+                  />
+                  <Btn
+                    grow
+                    title="Delete"
+                    active={false}
+                    onPress={() => setPending(item)}
+                  />
+                </View>
+              </View>
+            </View>
+          );
+        }}
       />
+
       <Modal
         visible={!!pending}
         transparent
         animationType="fade"
         onRequestClose={() => setPending(null)}
       >
-        <View
-          style={{
-            flex: 1,
-            justifyContent: "center",
-            padding: 24,
-            backgroundColor: "rgba(0,0,0,0.7)",
-          }}
-        >
+        <View style={styles.shade}>
           <View style={s.card}>
             <Text style={s.heading}>Delete this download?</Text>
             <Text style={s.text} numberOfLines={2}>
-              {pending?.name}
+              {pending && title(pending.name)}
             </Text>
             <Text style={s.note}>
               The file will be removed from your phone.
@@ -114,18 +180,27 @@ export default function History() {
                 active={false}
                 onPress={() => setPending(null)}
               />
-              <Btn
-                grow
-                title="Delete"
-                onPress={() => {
-                  remove(pending);
-                  setPending(null);
-                }}
-              />
+              <Btn grow title="Delete" onPress={() => remove(pending)} />
             </View>
           </View>
         </View>
       </Modal>
-    </>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  thumb: { height: 180, width: "100%" },
+  audio: {
+    height: 90,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.bg,
+  },
+  shade: {
+    flex: 1,
+    justifyContent: "center",
+    padding: 24,
+    backgroundColor: "rgba(0,0,0,0.7)",
+  },
+});
