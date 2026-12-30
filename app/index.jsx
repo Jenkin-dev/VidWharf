@@ -14,7 +14,8 @@ import {
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { Image } from "expo-image";
-import { Link, Stack, useFocusEffect } from "expo-router";
+import { NavCard } from "../lib/NavCard";
+import { Stack, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
@@ -60,6 +61,16 @@ export default function Home() {
     dataSaver && network.type === Network.NetworkStateType.CELLULAR;
   const allowed = (q) => !limited || q === "MP3" || parseInt(q, 10) <= 360;
   const shown = allowed(quality) ? quality : "360p";
+  const [skipped, setSkipped] = useState([]); // playlist positions left out
+  const videos = (info?.entries || []).map((v, i) => ({
+    ...v,
+    position: v?.playlist_index || i + 1,
+  }));
+  const picked = videos.filter((v) => !skipped.includes(v.position));
+  const toggleVideo = (n) =>
+    setSkipped((all) =>
+      all.includes(n) ? all.filter((x) => x !== n) : [...all, n],
+    );
   const cancelled = useRef(new Set());
   const running = useRef(new Set());
   const scroll = useRef(null);
@@ -155,6 +166,7 @@ export default function Home() {
     setMessage("");
     showPreview.current = true;
     setInfo(null);
+    setSkipped([]);
     try {
       setInfo({ ...JSON.parse(await Ytdlp.getInfo(link)), link });
     } catch (e) {
@@ -193,6 +205,7 @@ export default function Home() {
     scroll.current?.scrollTo({ y: 0, animated: true });
     try {
       (await Ytdlp.download(id, link, args)).forEach(addFile);
+      setMessage("");
       patch(id, {
         stage: "Saved to Downloads/VidWharf",
         running: false,
@@ -218,9 +231,10 @@ export default function Home() {
       quality !== "MP3" &&
       parseInt(quality, 10) > 360;
     const chosen = saving ? "360p" : quality;
+    const whole = !clip && (playlist || /\/playlist\?/.test(link));
     const args = [
       ...QUALITY[chosen],
-      playlist && !clip ? "--yes-playlist" : "--no-playlist",
+      whole ? "--yes-playlist" : "--no-playlist",
     ];
     if (subs && quality !== "MP3")
       args.push("--write-subs", "--sub-langs", "en.*", "--embed-subs");
@@ -235,6 +249,10 @@ export default function Home() {
       if (previewed && info.duration && end > info.duration)
         return setMessage("The end time is longer than the video.");
       args.push("--download-sections", `*${begin}-${end}`);
+    }
+    if (previewed && info.entries && !clip && skipped.length) {
+      if (!picked.length) return setMessage("Select at least one video.");
+      args.push("--playlist-items", picked.map((v) => v.position).join(","));
     }
     const job = {
       id: String(Date.now()),
@@ -253,7 +271,7 @@ export default function Home() {
     if (clip && previewed && info.duration)
       size *= (seconds(to) - seconds(from)) / info.duration;
     const warning =
-      playlist && !clip
+      whole && !(previewed && info.entries)
         ? "This may download every video in the playlist."
         : mobile && size > LARGE
           ? `This is about ${mb(size)} on mobile data.`
@@ -271,10 +289,11 @@ export default function Home() {
       <Waves />
       <ScrollView
         ref={scroll}
+        style={{ marginTop: insets.top }}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           s.content,
-          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 90 },
+          { paddingTop: 16, paddingBottom: insets.bottom + 90 },
         ]}
       >
         <View style={{ alignItems: "center" }}>
@@ -423,85 +442,187 @@ export default function Home() {
               if (!showPreview.current) return;
               showPreview.current = false;
               scroll.current?.scrollTo({
-                y: e.nativeEvent.layout.y - insets.top,
+                y: e.nativeEvent.layout.y,
                 animated: true,
               });
             }}
           >
-            <Image
-              source={info.thumbnail}
-              style={{ height: 190, borderRadius: 12 }}
-              contentFit="cover"
-            />
+            {!!info.thumbnail && (
+              <Image
+                source={info.thumbnail}
+                style={{ height: 190, borderRadius: 12 }}
+                contentFit="cover"
+              />
+            )}
             <Text style={s.heading} numberOfLines={2}>
               {info.title}
             </Text>
-            <View>
-              {Object.keys(QUALITY).map((q) => {
-                const bytes = estimate(info, q);
-                const selected = q === shown;
-                return (
+            {info.entries ? (
+              <View style={{ gap: 8 }}>
+                <View style={s.between}>
+                  <Text style={s.note}>
+                    {picked.length} of {videos.length} selected
+                  </Text>
                   <Pressable
-                    key={q}
-                    disabled={!allowed(q)}
-                    onPress={() => setQuality(q)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      paddingVertical: 12,
-                      borderTopWidth: 1,
-                      borderTopColor: colors.line,
-                      opacity: allowed(q) ? 1 : 0.4,
-                    }}
+                    onPress={() =>
+                      setSkipped(
+                        skipped.length ? [] : videos.map((v) => v.position),
+                      )
+                    }
                   >
-                    <View
-                      style={{
-                        width: 20,
-                        height: 20,
-                        borderRadius: 10,
-                        borderWidth: 2,
-                        borderColor: selected ? colors.cyan : colors.muted,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      {selected && (
-                        <View
-                          style={{
-                            width: 10,
-                            height: 10,
-                            borderRadius: 5,
-                            backgroundColor: colors.cyan,
-                          }}
-                        />
-                      )}
-                    </View>
-                    <Text style={[s.text, { flex: 1, fontSize: 15 }]}>{q}</Text>
-                    <Text style={s.note}>
-                      {bytes ? `About ${mb(bytes)}` : "Size unknown"}
+                    <Text style={{ color: colors.cyan, padding: 6 }}>
+                      {skipped.length ? "Select all" : "Clear all"}
                     </Text>
                   </Pressable>
-                );
-              })}
-            </View>
+                </View>
+                {videos.map((v) => {
+                  const on = !skipped.includes(v.position);
+                  return (
+                    <Pressable
+                      key={v.position}
+                      onPress={() => toggleVideo(v.position)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                        paddingVertical: 6,
+                      }}
+                    >
+                      <Image
+                        source={v.thumbnail || v.thumbnails?.[0]?.url}
+                        contentFit="cover"
+                        style={{
+                          width: 72,
+                          height: 44,
+                          borderRadius: 8,
+                          backgroundColor: colors.bg,
+                        }}
+                      />
+                      <Text style={[s.text, { flex: 1 }]} numberOfLines={2}>
+                        {v.title || "Unavailable video"}
+                      </Text>
+                      <View
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: 6,
+                          borderWidth: 2,
+                          borderColor: on ? colors.cyan : colors.muted,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {on && (
+                          <View
+                            style={{
+                              width: 12,
+                              height: 12,
+                              borderRadius: 3,
+                              backgroundColor: colors.cyan,
+                            }}
+                          />
+                        )}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+            {info.entries ? (
+              <View style={s.row}>
+                {Object.keys(QUALITY).map((q) => (
+                  <Btn
+                    grow
+                    key={q}
+                    title={q}
+                    active={q === shown}
+                    disabled={!allowed(q)}
+                    onPress={() => setQuality(q)}
+                  />
+                ))}
+              </View>
+            ) : (
+              <View>
+                {Object.keys(QUALITY).map((q) => {
+                  const bytes = estimate(info, q);
+                  const selected = q === shown;
+                  return (
+                    <Pressable
+                      key={q}
+                      disabled={!allowed(q)}
+                      onPress={() => setQuality(q)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                        paddingVertical: 12,
+                        borderTopWidth: 1,
+                        borderTopColor: colors.line,
+                        opacity: allowed(q) ? 1 : 0.4,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: 10,
+                          borderWidth: 2,
+                          borderColor: selected ? colors.cyan : colors.muted,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {selected && (
+                          <View
+                            style={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: 5,
+                              backgroundColor: colors.cyan,
+                            }}
+                          />
+                        )}
+                      </View>
+                      <Text style={[s.text, { flex: 1, fontSize: 15 }]}>
+                        {q}
+                      </Text>
+                      <Text style={s.note}>
+                        {bytes ? `About ${mb(bytes)}` : "Size unknown"}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
             <Btn
               big
-              title={`Download ${shown}`}
-              disabled={busy}
+              title={
+                info.entries
+                  ? `Download ${picked.length} in ${shown}`
+                  : `Download ${shown}`
+              }
+              disabled={busy || (!!info.entries && !picked.length)}
               onPress={() => download(info.link)}
             />
           </View>
         )}
 
-        <Link href="/history" style={s.link}>
-          View saved downloads
-        </Link>
-        <Link href="/settings" style={s.link}>
-          Settings
-        </Link>
+        <NavCard
+          href="/history"
+          icon="download"
+          title="My downloads"
+          subtitle="Open, share and manage files"
+        />
+        <NavCard
+          href="/settings"
+          icon="settings"
+          title="Settings"
+          subtitle="Quality, Wi-Fi and updates"
+        />
       </ScrollView>
     </View>
   );
