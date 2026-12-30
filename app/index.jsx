@@ -14,13 +14,14 @@ import {
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { Image } from "expo-image";
-import { Link, Stack, useFocusEffect } from "expo-router";
+import { Stack, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
 import { amount, estimate, mb } from "../lib/size";
 import { addFile, get, set } from "../lib/store";
 import { Bar, Btn, colors, s, Waves } from "../lib/ui";
+import { NavCard } from "../lib/NavCard";
 
 const QUALITY = {
   "360p": ["-f", "bv*+ba/b", "-S", "res:360", "--merge-output-format", "mp4"],
@@ -31,12 +32,23 @@ const QUALITY = {
 const DAY = 24 * 60 * 60 * 1000;
 const LARGE = 200 * 1048576;
 const findLink = (text) => text?.match(/https:\/\/\S+/)?.[0];
+// Accepts 90, 1:30 or 1:02:03 and returns seconds
+const seconds = (text) =>
+  /^(\d+:){0,2}\d+$/.test(text.trim())
+    ? text
+        .trim()
+        .split(":")
+        .reduce((total, part) => total * 60 + Number(part), 0)
+    : NaN;
 
 export default function Home() {
   const [url, setUrl] = useState("");
   const [info, setInfo] = useState(null);
   const [previewing, setPreviewing] = useState(false);
   const [playlist, setPlaylist] = useState(false);
+  const [clip, setClip] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [quality, setQuality] = useState(get("quality") || "720p");
   const [subs, setSubs] = useState(get("subs") === "true");
   const [wifiOnly, setWifiOnly] = useState(get("wifiOnly") === "true");
@@ -194,16 +206,28 @@ export default function Home() {
   async function download(link = url.trim()) {
     const args = [
       ...QUALITY[quality],
-      playlist ? "--yes-playlist" : "--no-playlist",
+      playlist && !clip ? "--yes-playlist" : "--no-playlist",
     ];
     if (subs && quality !== "MP3")
       args.push("--write-subs", "--sub-langs", "en.*", "--embed-subs");
     const previewed = info?.link === link;
+    if (clip) {
+      const begin = seconds(from);
+      const end = seconds(to);
+      if (!(end > begin))
+        return setMessage(
+          "Enter a start and a later end time, like 1:00 and 2:30.",
+        );
+      if (previewed && info.duration && end > info.duration)
+        return setMessage("The end time is longer than the video.");
+      args.push("--download-sections", `*${begin}-${end}`);
+    }
     const job = {
       id: String(Date.now()),
       link,
       args,
       name: previewed ? info.title : link,
+      clip: clip ? `${from.trim()} to ${to.trim()}` : "",
     };
     const go = () => {
       setMessage("");
@@ -211,14 +235,17 @@ export default function Home() {
       setUrl("");
     };
 
-    const size = previewed ? estimate(info, quality) : 0;
+    let size = previewed ? estimate(info, quality) : 0;
+    if (clip && previewed && info.duration)
+      size *= (seconds(to) - seconds(from)) / info.duration;
     const network = await Network.getNetworkStateAsync();
     const mobile = network.type === Network.NetworkStateType.CELLULAR;
-    const warning = playlist
-      ? "This may download every video in the playlist."
-      : mobile && size > LARGE
-        ? `This is about ${mb(size)} on mobile data.`
-        : "";
+    const warning =
+      playlist && !clip
+        ? "This may download every video in the playlist."
+        : mobile && size > LARGE
+          ? `This is about ${mb(size)} on mobile data.`
+          : "";
     if (!warning) return go();
     Alert.alert("Start download?", warning, [
       { text: "Cancel", style: "cancel" },
@@ -295,6 +322,35 @@ export default function Home() {
               trackColor={{ true: colors.purple, false: colors.line }}
             />
           </View>
+          <View style={s.between}>
+            <Text style={s.text}>Download a clip only</Text>
+            <Switch
+              value={clip}
+              onValueChange={setClip}
+              thumbColor={colors.white}
+              trackColor={{ true: colors.purple, false: colors.line }}
+            />
+          </View>
+          {clip && (
+            <View style={s.row}>
+              <TextInput
+                style={[s.input, { flex: 1 }]}
+                value={from}
+                onChangeText={setFrom}
+                placeholder="Start 1:00"
+                placeholderTextColor={colors.muted}
+                keyboardType="numbers-and-punctuation"
+              />
+              <TextInput
+                style={[s.input, { flex: 1 }]}
+                value={to}
+                onChangeText={setTo}
+                placeholder="End 2:30"
+                placeholderTextColor={colors.muted}
+                keyboardType="numbers-and-punctuation"
+              />
+            </View>
+          )}
           <Btn
             big
             title="Download"
@@ -303,6 +359,7 @@ export default function Home() {
           />
         </View>
 
+        {!!message && <Text style={s.note}>{message}</Text>}
         {jobs.some((j) => !j.running) && (
           <Btn
             title="Clear recents"
@@ -316,11 +373,16 @@ export default function Home() {
               {j.name}
             </Text>
             <Text style={{ color: colors.cyan }}>
-              {j.stage}
-              {j.running ? ` ${j.percent.toFixed(0)}%` : ""}
+              {j.running && j.clip ? "Downloading clip" : j.stage}
+              {j.running && j.percent > 0 ? ` ${j.percent.toFixed(0)}%` : ""}
             </Text>
             {j.running && !!j.size && <Text style={s.note}>{j.size}</Text>}
-            {j.running && <Bar percent={j.percent} />}
+            {!!j.clip && <Text style={s.note}>Clip: {j.clip}</Text>}
+            {j.running && j.clip && !j.percent ? (
+              <ActivityIndicator color={colors.cyan} />
+            ) : (
+              j.running && <Bar percent={j.percent} />
+            )}
             {j.running && (
               <Btn
                 title="Cancel"
@@ -335,7 +397,6 @@ export default function Home() {
           </View>
         ))}
 
-        {!!message && <Text style={s.note}>{message}</Text>}
         {previewing && <ActivityIndicator size="large" color={colors.cyan} />}
         {info && (
           <View
@@ -415,12 +476,18 @@ export default function Home() {
           </View>
         )}
 
-        <Link href="/history" style={s.link}>
-          View saved downloads
-        </Link>
-        <Link href="/settings" style={s.link}>
-          Settings
-        </Link>
+        <NavCard
+          href="/history"
+          icon="download"
+          title="My downloads"
+          subtitle="Open, share and manage files"
+        />
+        <NavCard
+          href="/settings"
+          icon="settings"
+          title="Settings"
+          subtitle="Quality, Wi-Fi and updates"
+        />
       </ScrollView>
     </View>
   );

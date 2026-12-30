@@ -5,7 +5,7 @@ import Ytdlp from "../modules/ytdlp";
 import { get, set } from "../lib/store";
 import { friendlyError } from "../lib/errors";
 import { Btn, colors, s } from "../lib/ui";
-
+import { NavCard } from "../lib/NavCard";
 function Toggle({ label, name }) {
   const [on, setOn] = useState(get(name) === "true");
   return (
@@ -90,6 +90,12 @@ export default function Settings() {
         {!!message && <Text style={s.note}>{message}</Text>}
         <Text style={s.note}>Engine Version: {version}</Text>
       </View>
+      <NavCard
+        href="/help"
+        icon="help-circle"
+        title="Help"
+        subtitle="How VidWharf works"
+      />
     </ScrollView>
   );
 }
