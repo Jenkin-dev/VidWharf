@@ -13,7 +13,8 @@ import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import { Stack, useFocusEffect } from "expo-router";
 import Ytdlp from "../modules/ytdlp";
-import { getFiles, removeFile } from "../lib/store";
+import * as Clipboard from "expo-clipboard";
+import { getFiles, platform, removeFile, set } from "../lib/store";
 import { friendlyError } from "../lib/errors";
 import { mb } from "../lib/size";
 import { Btn, colors, s } from "../lib/ui";
@@ -47,6 +48,7 @@ export default function History() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [sort, setSort] = useState("Newest");
+  const [site, setSite] = useState("All sites");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(null);
 
@@ -76,9 +78,15 @@ export default function History() {
     setFiles(existingFiles());
   }
 
+  const sites = [
+    "All sites",
+    ...new Set(files.map((f) => platform(f.link)).filter(Boolean)),
+  ];
+  const activeSite = sites.includes(site) ? site : "All sites";
   const shown = files
     .filter(
       (f) =>
+        (activeSite === "All sites" || platform(f.link) === activeSite) &&
         (filter === "All" || f.mime.startsWith(`${filter.toLowerCase()}/`)) &&
         f.name.toLowerCase().includes(query.trim().toLowerCase()),
     )
@@ -107,6 +115,18 @@ export default function History() {
             />
           ))}
         </View>
+        {sites.length > 1 && (
+          <View style={s.row}>
+            {sites.map((x) => (
+              <Btn
+                key={x}
+                title={x}
+                active={x === activeSite}
+                onPress={() => setSite(x)}
+              />
+            ))}
+          </View>
+        )}
         <View style={s.row}>
           {SORTS.map((o) => (
             <Btn
@@ -183,6 +203,17 @@ export default function History() {
                     onPress={() => setPending(item)}
                   />
                 </View>
+                {!!item.link && (
+                  <Btn
+                    title="Copy original link"
+                    active={false}
+                    onPress={async () => {
+                      await Clipboard.setStringAsync(item.link);
+                      set("lastClip", item.link);
+                      setMessage("Link copied.");
+                    }}
+                  />
+                )}
               </View>
             </View>
           );

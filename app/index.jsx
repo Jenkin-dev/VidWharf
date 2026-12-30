@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
 import { amount, estimate, mb } from "../lib/size";
-import { addFile, get, set } from "../lib/store";
+import { addFile, get, removeLater, saveLater, set } from "../lib/store";
 import { Bar, Btn, colors, s, Waves } from "../lib/ui";
 
 const QUALITY = {
@@ -83,6 +83,12 @@ export default function Home() {
       setSubs(get("subs") === "true");
       setWifiOnly(get("wifiOnly") === "true");
       setDataSaver(get("dataSaver") === "true");
+      const pending = get("pending");
+      if (pending) {
+        setUrl(pending);
+        setInfo(null);
+        set("pending", "");
+      }
     }, []),
   );
 
@@ -204,7 +210,8 @@ export default function Home() {
     ]);
     scroll.current?.scrollTo({ y: 0, animated: true });
     try {
-      (await Ytdlp.download(id, link, args)).forEach(addFile);
+      (await Ytdlp.download(id, link, args)).forEach((f) => addFile(f, link));
+      removeLater(link);
       setMessage("");
       patch(id, {
         stage: "Saved to Downloads/VidWharf",
@@ -396,6 +403,19 @@ export default function Home() {
           />
         </View>
 
+        <Btn
+          title="Save for later"
+          active={false}
+          disabled={!url}
+          onPress={() => {
+            const link = findLink(url);
+            if (!link)
+              return setMessage("Enter a valid link starting with https://");
+            saveLater(link);
+            setUrl("");
+            setMessage("Saved for later.");
+          }}
+        />
         {!!message && <Text style={s.note}>{message}</Text>}
         {jobs.some((j) => !j.running) && (
           <Btn
@@ -611,6 +631,12 @@ export default function Home() {
           </View>
         )}
 
+        <NavCard
+          href="/later"
+          icon="bookmark"
+          title="Saved for later"
+          subtitle="Links to download when you are ready"
+        />
         <NavCard
           href="/history"
           icon="download"
