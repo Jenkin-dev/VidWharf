@@ -32,11 +32,15 @@ import {
   set,
 } from "../lib/store";
 import { Bar, Btn, colors, s, Waves } from "../lib/ui";
+import { label, QualityPicker } from "../lib/QualityPicker";
 
 const QUALITY = {
+  "144p": ["-f", "bv*+ba/b", "-S", "res:144", "--merge-output-format", "mp4"],
   "360p": ["-f", "bv*+ba/b", "-S", "res:360", "--merge-output-format", "mp4"],
+  "480p": ["-f", "bv*+ba/b", "-S", "res:480", "--merge-output-format", "mp4"],
   "720p": ["-f", "bv*+ba/b", "-S", "res:720", "--merge-output-format", "mp4"],
   "1080p": ["-f", "bv*+ba/b", "-S", "res:1080", "--merge-output-format", "mp4"],
+  Best: ["-f", "bv*+ba/b", "--merge-output-format", "mp4"],
   MP3: ["-x", "--audio-format", "mp3", "--embed-metadata"],
   M4A: [
     "-f",
@@ -330,7 +334,7 @@ export default function Home() {
       get("dataSaver") === "true" &&
       mobile &&
       !isAudio(quality) &&
-      parseInt(quality, 10) > 360;
+      !(parseInt(quality, 10) <= 360);
     const chosen = saving ? "360p" : quality;
     const whole = !clip && (playlist || /\/playlist\?/.test(link));
     const args = [
@@ -449,18 +453,12 @@ export default function Home() {
               onPress={preview}
             />
           </View>
-          <View style={s.row}>
-            {options.map((q) => (
-              <Btn
-                grow
-                key={q}
-                title={q}
-                active={q === shown}
-                disabled={!allowed(q)}
-                onPress={() => setQuality(q)}
-              />
-            ))}
-          </View>
+          <QualityPicker
+            value={shown}
+            onChange={setQuality}
+            m4a={m4a}
+            allowed={allowed}
+          />
           {limited && (
             <Text style={s.note}>
               Data saver is on: 360p or lower on mobile data.
@@ -684,18 +682,12 @@ export default function Home() {
               </View>
             ) : null}
             {info.entries ? (
-              <View style={s.row}>
-                {options.map((q) => (
-                  <Btn
-                    grow
-                    key={q}
-                    title={q}
-                    active={q === shown}
-                    disabled={!allowed(q)}
-                    onPress={() => setQuality(q)}
-                  />
-                ))}
-              </View>
+              <QualityPicker
+                value={shown}
+                onChange={setQuality}
+                m4a={m4a}
+                allowed={allowed}
+              />
             ) : (
               <View>
                 {options.map((q) => {
@@ -741,7 +733,7 @@ export default function Home() {
                         )}
                       </View>
                       <Text style={[s.text, { flex: 1, fontSize: 15 }]}>
-                        {q}
+                        {label(q)}
                       </Text>
                       <Text style={s.note}>
                         {bytes ? `About ${mb(bytes)}` : "Size unknown"}

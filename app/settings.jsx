@@ -6,6 +6,7 @@ import { get, set } from "../lib/store";
 import { friendlyError } from "../lib/errors";
 import { gb, LOW, storage } from "../lib/storage";
 import { Btn, colors, s } from "../lib/ui";
+import { QualityPicker } from "../lib/QualityPicker";
 import { NavCard } from "../lib/NavCard";
 
 function Toggle({ label, name, note, onChange }) {
@@ -105,19 +106,7 @@ export default function Settings() {
       <Storage />
       <View style={s.card}>
         <Text style={s.heading}>Default quality</Text>
-        <View style={s.row}>
-          {["360p", "720p", "1080p", "MP3", ...(m4a ? ["M4A"] : [])].map(
-            (q) => (
-              <Btn
-                grow
-                key={q}
-                title={q}
-                active={q === quality}
-                onPress={() => pick(q)}
-              />
-            ),
-          )}
-        </View>
+        <QualityPicker value={quality} onChange={pick} m4a={m4a} />
       </View>
       <View style={s.card}>
         <Text style={s.heading}>Audio</Text>
