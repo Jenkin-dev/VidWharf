@@ -4,6 +4,7 @@ import {
   FlatList,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -17,7 +18,7 @@ import * as Clipboard from "expo-clipboard";
 import { getFiles, platform, removeFile, set } from "../lib/store";
 import { friendlyError } from "../lib/errors";
 import { mb } from "../lib/size";
-import { Btn, colors, s } from "../lib/ui";
+import { Btn, Chip, colors, s } from "../lib/ui";
 
 const FILTERS = ["All", "Video", "Audio"];
 const SORTS = ["Newest", "Oldest", "Name", "Size"];
@@ -43,12 +44,32 @@ const order = {
 // "My video [abc123].mp4" is shown as "My video"
 const title = (name) => name.replace(/(\s\[[^\]]*\])?\.\w+$/, "");
 
+// Scrolls sideways, so more sites never add more lines
+const ChipRow = ({ options, value, onChange }) => (
+  <ScrollView
+    horizontal
+    showsHorizontalScrollIndicator={false}
+    contentContainerStyle={{ gap: 8 }}
+    keyboardShouldPersistTaps="handled"
+  >
+    {options.map((o) => (
+      <Chip
+        key={o}
+        title={o}
+        active={o === value}
+        onPress={() => onChange(o)}
+      />
+    ))}
+  </ScrollView>
+);
+
 export default function History() {
   const [files, setFiles] = useState(existingFiles);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [sort, setSort] = useState("Newest");
   const [site, setSite] = useState("All sites");
+  const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(null);
 
@@ -83,6 +104,7 @@ export default function History() {
     ...new Set(files.map((f) => platform(f.link)).filter(Boolean)),
   ];
   const activeSite = sites.includes(site) ? site : "All sites";
+  const changed = sort !== "Newest" || activeSite !== "All sites";
   const shown = files
     .filter(
       (f) =>
@@ -104,40 +126,38 @@ export default function History() {
           placeholder="Search downloads"
           placeholderTextColor={colors.muted}
         />
-        <View style={s.row}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {FILTERS.map((f) => (
-            <Btn
-              grow
+            <Chip
               key={f}
               title={f}
               active={f === filter}
               onPress={() => setFilter(f)}
             />
           ))}
+          <View style={{ flex: 1 }} />
+          <Chip
+            title={changed ? "Filter •" : "Filter"}
+            active={open}
+            onPress={() => setOpen(!open)}
+          />
         </View>
-        {sites.length > 1 && (
-          <View style={s.row}>
-            {sites.map((x) => (
-              <Btn
-                key={x}
-                title={x}
-                active={x === activeSite}
-                onPress={() => setSite(x)}
-              />
-            ))}
+        {open && (
+          <View style={{ gap: 8 }}>
+            <Text style={s.note}>Sort by</Text>
+            <ChipRow options={SORTS} value={sort} onChange={setSort} />
+            {sites.length > 1 && (
+              <>
+                <Text style={s.note}>Site</Text>
+                <ChipRow
+                  options={sites}
+                  value={activeSite}
+                  onChange={setSite}
+                />
+              </>
+            )}
           </View>
         )}
-        <View style={s.row}>
-          {SORTS.map((o) => (
-            <Btn
-              grow
-              key={o}
-              title={o}
-              active={o === sort}
-              onPress={() => setSort(o)}
-            />
-          ))}
-        </View>
         <Text style={s.note}>
           {shown.length} {shown.length === 1 ? "file" : "files"}
           {total ? ` · ${mb(total)}` : ""}

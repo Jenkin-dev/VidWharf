@@ -19,6 +19,7 @@ import { Stack, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
+import { isMobileData } from "../lib/network";
 import { amount, estimate, mb } from "../lib/size";
 import { addFile, get, removeLater, saveLater, set } from "../lib/store";
 import { Bar, Btn, colors, s, Waves } from "../lib/ui";
@@ -57,8 +58,7 @@ export default function Home() {
   const [busy, setBusy] = useState(true);
   const [dataSaver, setDataSaver] = useState(get("dataSaver") === "true");
   const network = Network.useNetworkState();
-  const limited =
-    dataSaver && network.type === Network.NetworkStateType.CELLULAR;
+  const limited = dataSaver && isMobileData(network.type);
   const allowed = (q) => !limited || q === "MP3" || parseInt(q, 10) <= 360;
   const shown = allowed(quality) ? quality : "360p";
   const [skipped, setSkipped] = useState([]); // playlist positions left out
@@ -231,7 +231,7 @@ export default function Home() {
 
   async function download(link = url.trim()) {
     const network = await Network.getNetworkStateAsync();
-    const mobile = network.type === Network.NetworkStateType.CELLULAR;
+    const mobile = isMobileData(network.type);
     const saving =
       get("dataSaver") === "true" &&
       mobile &&
