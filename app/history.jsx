@@ -23,16 +23,35 @@ import { Btn, Chip, colors, s } from "../lib/ui";
 const FILTERS = ["All", "Video", "Audio"];
 const SORTS = ["Newest", "Oldest", "Name", "Size"];
 
+// Subtitle files are kept on the phone but not listed as downloads
+const isSubtitle = (name) => /\.(srt|vtt|ass)( \(\d+\))?$/i.test(name);
+const subtitlesFor = (video, all) => {
+  const base = video.name.replace(/\.\w+$/, "") + ".";
+  return all.filter((f) => isSubtitle(f.name) && f.name.startsWith(base));
+};
+
 // Saved files that are still on the phone, newest first
-const existingFiles = () =>
-  getFiles().flatMap((f) => {
-    try {
-      const file = new File(f.uri);
-      return file.exists ? [{ ...f, size: file.size || 0 }] : [];
-    } catch {
-      return [];
-    }
-  });
+const existingFiles = () => {
+  const all = getFiles();
+  return all
+    .filter((f) => !isSubtitle(f.name))
+    .flatMap((f) => {
+      try {
+        const file = new File(f.uri);
+        return file.exists
+          ? [
+              {
+                ...f,
+                size: file.size || 0,
+                subs: subtitlesFor(f, all).length > 0,
+              },
+            ]
+          : [];
+      } catch {
+        return [];
+      }
+    });
+};
 
 const order = {
   Newest: (a, b) => b.id - a.id,
@@ -96,6 +115,15 @@ export default function History() {
       return setMessage(friendlyError(e));
     }
     removeFile(f.id);
+    // Its subtitle files are no longer needed
+    for (const sub of subtitlesFor(f, getFiles())) {
+      try {
+        await Ytdlp.remove(sub.uri);
+      } catch (e) {
+        console.log(e);
+      }
+      removeFile(sub.id);
+    }
     setFiles(existingFiles());
   }
 
@@ -204,6 +232,11 @@ export default function History() {
                   {title(item.name)}
                 </Text>
                 {!!item.size && <Text style={s.note}>{mb(item.size)}</Text>}
+                {item.subs && (
+                  <Text style={{ color: colors.cyan }}>
+                    CC · Subtitles available
+                  </Text>
+                )}
                 <View style={s.row}>
                   <Btn
                     grow

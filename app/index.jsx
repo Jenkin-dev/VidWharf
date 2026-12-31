@@ -15,13 +15,22 @@ import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { Image } from "expo-image";
 import { NavCard } from "../lib/NavCard";
-import { Stack, useFocusEffect } from "expo-router";
+import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
 import { isMobileData } from "../lib/network";
 import { amount, estimate, mb } from "../lib/size";
-import { addFile, get, removeLater, saveLater, set } from "../lib/store";
+import { gb, LOW, storage } from "../lib/storage";
+import { deleteExpired } from "../lib/status";
+import {
+  addFile,
+  addStatus,
+  get,
+  removeLater,
+  saveLater,
+  set,
+} from "../lib/store";
 import { Bar, Btn, colors, s, Waves } from "../lib/ui";
 
 const QUALITY = {
@@ -29,9 +38,18 @@ const QUALITY = {
   "720p": ["-f", "bv*+ba/b", "-S", "res:720", "--merge-output-format", "mp4"],
   "1080p": ["-f", "bv*+ba/b", "-S", "res:1080", "--merge-output-format", "mp4"],
   MP3: ["-x", "--audio-format", "mp3", "--embed-metadata"],
+  M4A: [
+    "-f",
+    "ba[ext=m4a]/ba/b",
+    "-x",
+    "--audio-format",
+    "m4a",
+    "--embed-metadata",
+  ],
 };
 const DAY = 24 * 60 * 60 * 1000;
 const LARGE = 200 * 1048576;
+const isAudio = (q) => q === "MP3" || q === "M4A";
 const findLink = (text) => text?.match(/https:\/\/\S+/)?.[0];
 // Accepts 90, 1:30 or 1:02:03 and returns seconds
 const seconds = (text) =>
@@ -58,8 +76,11 @@ export default function Home() {
   const [busy, setBusy] = useState(true);
   const [dataSaver, setDataSaver] = useState(get("dataSaver") === "true");
   const network = Network.useNetworkState();
+  const [m4a, setM4a] = useState(get("m4a") === "true");
+  const [space, setSpace] = useState(storage);
+  const options = Object.keys(QUALITY).filter((q) => q !== "M4A" || m4a);
   const limited = dataSaver && isMobileData(network.type);
-  const allowed = (q) => !limited || q === "MP3" || parseInt(q, 10) <= 360;
+  const allowed = (q) => !limited || isAudio(q) || parseInt(q, 10) <= 360;
   const shown = allowed(quality) ? quality : "360p";
   const [skipped, setSkipped] = useState([]); // playlist positions left out
   const videos = (info?.entries || []).map((v, i) => ({
@@ -83,6 +104,8 @@ export default function Home() {
       setSubs(get("subs") === "true");
       setWifiOnly(get("wifiOnly") === "true");
       setDataSaver(get("dataSaver") === "true");
+      setM4a(get("m4a") === "true");
+      setSpace(storage());
       const pending = get("pending");
       if (pending) {
         setUrl(pending);
@@ -133,7 +156,7 @@ export default function Home() {
               : "Downloading audio";
         }
         if (line.startsWith("[Merger]")) stage = "Merging audio and video";
-        if (line.startsWith("[ExtractAudio]")) stage = "Converting to MP3";
+        if (line.startsWith("[ExtractAudio]")) stage = "Preparing audio";
         const size = amount(line, percent);
         patch(id, {
           ...(size && { size }),
@@ -166,6 +189,56 @@ export default function Home() {
     return () => sub.remove();
   }, []);
 
+  const router = useRouter();
+  useEffect(() => {
+    if (get("welcomed") !== "true")
+      setTimeout(() => router.push("/welcome"), 100);
+  }, []);
+
+  useEffect(() => {
+    deleteExpired();
+  }, []);
+
+  // A temporary download for reposting, kept apart from My downloads
+  async function quickStatus() {
+    const link = findLink(url);
+    if (!link) return setMessage("Enter a valid link starting with https://");
+    if (/\/playlist\?/.test(link))
+      return setMessage("Quick Status works with one video at a time.");
+    const saver =
+      get("dataSaver") === "true" &&
+      isMobileData((await Network.getNetworkStateAsync()).type);
+    // H.264 video and AAC audio where available, since WhatsApp accepts them
+    const args = [
+      "-f",
+      "bv*+ba/b",
+      "-S",
+      `vcodec:h264,res:${saver ? 360 : 720},acodec:aac`,
+      "--merge-output-format",
+      "mp4",
+      "--no-playlist",
+    ];
+    if (clip) {
+      const begin = seconds(from);
+      const end = seconds(to);
+      if (!(end > begin))
+        return setMessage(
+          "Enter a start and a later end time, like 1:00 and 1:30.",
+        );
+      args.push("--download-sections", `*${begin}-${end}`);
+    }
+    setMessage("");
+    setUrl("");
+    start({
+      id: String(Date.now()),
+      link,
+      args,
+      status: true,
+      name: info?.link === link ? info.title : link,
+      clip: clip ? `${from.trim()} to ${to.trim()}` : "",
+    });
+  }
+
   async function preview() {
     const link = url.trim();
     setPreviewing(true);
@@ -192,7 +265,7 @@ export default function Home() {
     ) {
       return setMessage("Connect to Wi-Fi, or turn off Wi-Fi only");
     }
-    const key = `${link} ${args.join(" ")}`;
+    const key = `${job.status ? "status " : ""}${link} ${args.join(" ")}`;
     if (running.current.has(key))
       return setMessage("This video is already downloading.");
     running.current.add(key);
@@ -210,11 +283,15 @@ export default function Home() {
     ]);
     scroll.current?.scrollTo({ y: 0, animated: true });
     try {
-      (await Ytdlp.download(id, link, args)).forEach((f) => addFile(f, link));
+      (await Ytdlp.download(id, link, args)).forEach((f) =>
+        job.status ? addStatus(f) : addFile(f, link),
+      );
       removeLater(link);
       setMessage("");
       patch(id, {
-        stage: "Saved to Downloads/VidWharf",
+        stage: job.status
+          ? "Ready. Open Quick Status to share it."
+          : "Saved to Downloads/VidWharf",
         running: false,
         percent: 100,
       });
@@ -223,11 +300,28 @@ export default function Home() {
       const stage = cancelled.current.has(id)
         ? "Cancelled"
         : friendlyError(e, "Couldn't download this video.");
-      patch(id, { stage, running: false, failed: true });
+      const captionProblem =
+        args.includes("--embed-subs") &&
+        !cancelled.current.has(id) &&
+        /subtitle|caption|HTTP Error 429|too many requests/i.test(
+          String(e?.message),
+        );
+      patch(id, { stage, running: false, failed: true, captionProblem });
     } finally {
       running.current.delete(key);
     }
   }
+
+  const withoutCaptions = (args) => {
+    const drop = ["--embed-subs", "--write-auto-subs", "--write-subs"];
+    const paired = ["--sub-langs", "--convert-subs"];
+    return args.filter(
+      (a, i) =>
+        !drop.includes(a) &&
+        !paired.includes(a) &&
+        !paired.includes(args[i - 1]),
+    );
+  };
 
   async function download(link = url.trim()) {
     const network = await Network.getNetworkStateAsync();
@@ -235,7 +329,7 @@ export default function Home() {
     const saving =
       get("dataSaver") === "true" &&
       mobile &&
-      quality !== "MP3" &&
+      !isAudio(quality) &&
       parseInt(quality, 10) > 360;
     const chosen = saving ? "360p" : quality;
     const whole = !clip && (playlist || /\/playlist\?/.test(link));
@@ -243,8 +337,19 @@ export default function Home() {
       ...QUALITY[chosen],
       whole ? "--yes-playlist" : "--no-playlist",
     ];
-    if (subs && quality !== "MP3")
-      args.push("--write-subs", "--sub-langs", "en.*", "--embed-subs");
+    const auto = get("autoCaptions") === "true";
+    if ((subs || auto) && !isAudio(quality)) {
+      // Inside the video, plus an .srt file for players that ignore embedded tracks
+      args.push(
+        "--sub-langs",
+        auto ? "en,en-orig" : "en.*",
+        "--embed-subs",
+        "--write-subs",
+        "--convert-subs",
+        "srt",
+      );
+      if (auto) args.push("--write-auto-subs");
+    }
     const previewed = info?.link === link;
     if (clip) {
       const begin = seconds(from);
@@ -277,8 +382,12 @@ export default function Home() {
     let size = previewed ? estimate(info, chosen) : 0;
     if (clip && previewed && info.duration)
       size *= (seconds(to) - seconds(from)) / info.duration;
-    const warning =
-      whole && !(previewed && info.entries)
+    const free = storage()?.free;
+    // Merging needs about twice the file size for a moment
+    const tight = free !== undefined && (free < LOW / 2 || size * 2 > free);
+    const warning = tight
+      ? `Your phone is low on storage (${gb(free)} free). The download may fail.`
+      : whole && !(previewed && info.entries)
         ? "This may download every video in the playlist."
         : mobile && size > LARGE
           ? `This is about ${mb(size)} on mobile data.`
@@ -341,7 +450,7 @@ export default function Home() {
             />
           </View>
           <View style={s.row}>
-            {Object.keys(QUALITY).map((q) => (
+            {options.map((q) => (
               <Btn
                 grow
                 key={q}
@@ -404,6 +513,12 @@ export default function Home() {
         </View>
 
         <Btn
+          title="Quick Status (temporary)"
+          active={false}
+          disabled={!url || busy}
+          onPress={quickStatus}
+        />
+        <Btn
           title="Save for later"
           active={false}
           disabled={!url}
@@ -416,6 +531,11 @@ export default function Home() {
             setMessage("Saved for later.");
           }}
         />
+        {space && space.free < LOW && (
+          <Text style={[s.note, { color: colors.cyan }]}>
+            Low storage: only {gb(space.free)} free.
+          </Text>
+        )}
         {!!message && <Text style={s.note}>{message}</Text>}
         {jobs.some((j) => !j.running) && (
           <Btn
@@ -451,6 +571,19 @@ export default function Home() {
               />
             )}
             {j.failed && <Btn title="Retry" onPress={() => start(j)} />}
+            {j.failed && j.captionProblem && (
+              <Btn
+                title="Retry without captions"
+                active={false}
+                onPress={() =>
+                  start({
+                    ...j,
+                    args: withoutCaptions(j.args),
+                    captionProblem: false,
+                  })
+                }
+              />
+            )}
           </View>
         ))}
 
@@ -552,7 +685,7 @@ export default function Home() {
             ) : null}
             {info.entries ? (
               <View style={s.row}>
-                {Object.keys(QUALITY).map((q) => (
+                {options.map((q) => (
                   <Btn
                     grow
                     key={q}
@@ -565,7 +698,7 @@ export default function Home() {
               </View>
             ) : (
               <View>
-                {Object.keys(QUALITY).map((q) => {
+                {options.map((q) => {
                   const bytes = estimate(info, q);
                   const selected = q === shown;
                   return (
@@ -631,6 +764,12 @@ export default function Home() {
           </View>
         )}
 
+        <NavCard
+          href="/status"
+          icon="time"
+          title="Quick Status"
+          subtitle="Share, then delete"
+        />
         <NavCard
           href="/later"
           icon="bookmark"
