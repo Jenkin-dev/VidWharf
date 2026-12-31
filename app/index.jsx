@@ -19,7 +19,7 @@ import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
-import { isMobileData } from "../lib/Network";
+import { isMobileData } from "../lib/network";
 import { amount, estimate, mb } from "../lib/size";
 import { gb, LOW, storage } from "../lib/storage";
 import { deleteExpired } from "../lib/status";
