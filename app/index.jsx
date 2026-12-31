@@ -19,7 +19,7 @@ import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ytdlp from "../modules/ytdlp";
 import { friendlyError } from "../lib/errors";
-import { isMobileData } from "../lib/network";
+import { isMobileData } from "../lib/Network";
 import { amount, estimate, mb } from "../lib/size";
 import { gb, LOW, storage } from "../lib/storage";
 import { deleteExpired } from "../lib/status";
@@ -54,6 +54,14 @@ const QUALITY = {
 const DAY = 24 * 60 * 60 * 1000;
 const LARGE = 200 * 1048576;
 const isAudio = (q) => q === "MP3" || q === "M4A";
+// 3725 -> "1:02:05"
+const time = (total) => {
+  const t = Math.floor(total);
+  const two = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(t / 3600);
+  const m = Math.floor(t / 60) % 60;
+  return h ? `${h}:${two(m)}:${two(t % 60)}` : `${m}:${two(t % 60)}`;
+};
 const findLink = (text) => text?.match(/https:\/\/\S+/)?.[0];
 // Accepts 90, 1:30 or 1:02:03 and returns seconds
 const seconds = (text) =>
@@ -96,6 +104,14 @@ export default function Home() {
     setSkipped((all) =>
       all.includes(n) ? all.filter((x) => x !== n) : [...all, n],
     );
+  const fromChapter = useRef(false);
+  // Tapping a chapter fills in clip mode; tapping it again turns it off
+  function pickChapter(c, selected) {
+    fromChapter.current = !selected;
+    setClip(!selected);
+    setFrom(selected ? "" : time(c.start_time));
+    setTo(selected ? "" : time(c.end_time));
+  }
   const cancelled = useRef(new Set());
   const running = useRef(new Set());
   const scroll = useRef(null);
@@ -150,7 +166,13 @@ export default function Home() {
       ({ id, percent, line }) => {
         let stage;
         if (line.startsWith("[info]")) files[id] = 0;
-        if (line.includes("[download] Destination:")) {
+        if (
+          /\[download\] Destination:.*\.(vtt|srt|ass|ttml|srv\d|json3)\s*$/.test(
+            line,
+          )
+        ) {
+          stage = "Getting subtitles";
+        } else if (line.includes("[download] Destination:")) {
           files[id] = (files[id] || 0) + 1;
           const separate = /\.f[^.\\/]+\.\w+$/.test(line.trim());
           stage = !separate
@@ -250,6 +272,12 @@ export default function Home() {
     showPreview.current = true;
     setInfo(null);
     setSkipped([]);
+    if (fromChapter.current) {
+      fromChapter.current = false;
+      setClip(false);
+      setFrom("");
+      setTo("");
+    }
     try {
       setInfo({ ...JSON.parse(await Ytdlp.getInfo(link)), link });
     } catch (e) {
@@ -286,16 +314,32 @@ export default function Home() {
       ...all.filter((j) => j.id !== id),
     ]);
     scroll.current?.scrollTo({ y: 0, animated: true });
+    let noCaptions = false;
     try {
-      (await Ytdlp.download(id, link, args)).forEach((f) =>
-        job.status ? addStatus(f) : addFile(f, link),
-      );
+      let files;
+      try {
+        files = await Ytdlp.download(id, link, args);
+      } catch (e) {
+        if (cancelled.current.has(id) || !args.includes("--write-subs"))
+          throw e;
+        console.log(e);
+        patch(id, {
+          stage: "Captions failed. Trying without them",
+          percent: 0,
+          size: "",
+        });
+        files = await Ytdlp.download(id, link, withoutCaptions(args));
+        noCaptions = true;
+      }
+      files.forEach((f) => (job.status ? addStatus(f) : addFile(f, link)));
       removeLater(link);
       setMessage("");
       patch(id, {
         stage: job.status
           ? "Ready. Open Quick Status to share it."
-          : "Saved to Downloads/VidWharf",
+          : noCaptions
+            ? "Saved without captions"
+            : "Saved to Downloads/VidWharf",
         running: false,
         percent: 100,
       });
@@ -508,6 +552,12 @@ export default function Home() {
             disabled={!url || busy}
             onPress={() => download()}
           />
+          {(subs || get("autoCaptions") === "true") && !isAudio(shown) && (
+            <Text style={s.note}>
+              Captions are on. If they fail, VidWharf will try again without
+              them.
+            </Text>
+          )}
         </View>
 
         <Btn
@@ -608,6 +658,48 @@ export default function Home() {
             <Text style={s.heading} numberOfLines={2}>
               {info.title}
             </Text>
+            {!!info.duration && (
+              <Text style={s.note}>Length: {time(info.duration)}</Text>
+            )}
+            {!!info.chapters?.length && (
+              <View>
+                <Text style={[s.heading, { marginBottom: 4 }]}>Chapters</Text>
+                <Text style={s.note}>Tap one to download only that part.</Text>
+                <ScrollView
+                  nestedScrollEnabled
+                  style={{ maxHeight: 220, marginTop: 8 }}
+                >
+                  {info.chapters.map((c, i) => {
+                    const selected =
+                      clip &&
+                      from === time(c.start_time) &&
+                      to === time(c.end_time);
+                    return (
+                      <Pressable
+                        key={i}
+                        onPress={() => pickChapter(c, selected)}
+                        style={{
+                          flexDirection: "row",
+                          gap: 10,
+                          padding: 10,
+                          borderRadius: 10,
+                          backgroundColor: selected
+                            ? colors.purple
+                            : "transparent",
+                        }}
+                      >
+                        <Text style={[s.text, { flex: 1 }]} numberOfLines={2}>
+                          {c.title || `Part ${i + 1}`}
+                        </Text>
+                        <Text style={selected ? s.text : s.note}>
+                          {time(c.start_time)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
             {info.entries ? (
               <View style={{ gap: 8 }}>
                 <View style={s.between}>
@@ -748,7 +840,9 @@ export default function Home() {
               title={
                 info.entries
                   ? `Download ${picked.length} in ${shown}`
-                  : `Download ${shown}`
+                  : clip
+                    ? `Download ${from || "?"}–${to || "?"} in ${shown}`
+                    : `Download ${shown}`
               }
               disabled={busy || (!!info.entries && !picked.length)}
               onPress={() => download(info.link)}
